@@ -3,6 +3,14 @@
 The version is in the `VERSION` file and shows on the home screen (bottom), next to the commit it was built from.
 Bump it with every change pushed: the last number for fixes, the middle one for new features or games.
 
+## 1.6.0 – 2026-12-12
+Dropped connections: when a phone locks, loses the network or the page is closed, the player keeps their seat for
+15 minutes (the others see "connection lost – seat kept") and the same device goes straight back in, even after
+reopening the page or the Home Screen app. If the host drops, a player still connected becomes host.
+Saved games: playing Mastermind alone, the phone keeps a sealed save after every guess (the code inside is
+encrypted and signed). If the room is gone – server restart, update or sleep – the home screen offers
+"Resume" / "Discard". Starting a new solo Mastermind game replaces the save; finishing it removes it.
+
 ## 1.5.1 – 2026-12-12
 Home Screen app: on iPhone/iPad (Safari → Share → Add to Home Screen) or Android (Chrome → Add to Home screen)
 the Game Room gets its own icon and opens full screen, without the browser's address bar and toolbar.

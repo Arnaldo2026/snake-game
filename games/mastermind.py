@@ -17,6 +17,10 @@ server until a player has finished (or, in Training, asks to see it).
 * No sentences are sent: the coach's findings go out as codes and numbers and each
   browser words them in its player's language (English or Italian).
 
+* Playing alone, the browser is handed a sealed save after every guess (games/sealed.py):
+  the game can be resumed another day, even after the server restarted, and the secret
+  inside stays unreadable.
+
 Inputs: {"action": "guess", "code": [4 colour indices]}   {"action": "reveal"}
         {"action": "ready"}  (skip the pause at the end)
 """
@@ -25,6 +29,8 @@ import itertools
 import math
 import random
 import time
+
+from .sealed import seal, unseal
 
 COUNTDOWN = 1.5
 END_PAUSE = 8.0                # the finished boards stay on screen this long (Ready skips it)
@@ -132,14 +138,17 @@ class MastermindGame:
         return 0.1 if self.running else 0.5
 
     # ------------------------------------------------ match flow
-    def start(self, pids):
+    def make_codes(self):
         n = len(self.colours)
         if self.repeats:
-            self.secret = [random.randrange(n) for _ in range(PEGS)]
             self.all_codes = [list(c) for c in itertools.product(range(n), repeat=PEGS)]
         else:
-            self.secret = random.sample(range(n), PEGS)
             self.all_codes = [list(c) for c in itertools.permutations(range(n), PEGS)]
+
+    def start(self, pids):
+        n = len(self.colours)
+        self.make_codes()
+        self.secret = [random.randrange(n) for _ in range(PEGS)] if self.repeats else random.sample(range(n), PEGS)
         self.boards = []
         for pid in pids:
             p = self.room.players.get(pid)
@@ -149,6 +158,38 @@ class MastermindGame:
         self.running = True
         self.phase = "countdown"
         self.next_at = time.monotonic() + COUNTDOWN
+
+    # ------------------------------------------------ saving and resuming (playing alone)
+    def save_blob(self, b):
+        return seal({"v": 1, "game": self.id, "settings": self.settings, "secret": self.secret,
+                     "rows": [r["g"] for r in b.rows], "peeked": b.peeked,
+                     "elapsed": round(time.monotonic() - b.started, 1)})
+
+    def restore(self, pid, blob):
+        data = unseal(blob)
+        if not isinstance(data, dict) or data.get("v") != 1 or data.get("game") != self.id:
+            return False
+        for k, v in (data.get("settings") or {}).items():
+            self.set_setting(k, v)
+        self.make_codes()
+        n = len(self.colours)
+        secret = data.get("secret")
+        if not (isinstance(secret, list) and len(secret) == PEGS and all(isinstance(c, int) and 0 <= c < n for c in secret)):
+            return False
+        self.start([pid])
+        self.secret = secret
+        b = self.boards[0]
+        b.peeked = bool(data.get("peeked"))
+        now = time.monotonic()
+        b.started = now - max(0.0, float(data.get("elapsed") or 0))
+        self.phase = "playing"
+        for g in data.get("rows") or []:                 # replay the guesses: key pegs and the coach again
+            if len(b.rows) >= self.settings["rows"] or b.done:
+                break
+            if isinstance(g, list) and len(g) == PEGS and all(isinstance(c, int) and 0 <= c < n for c in g):
+                self.place(b, g, now)
+        b.started = now - max(0.0, float(data.get("elapsed") or 0))
+        return True
 
     def update(self, now):
         if not self.running:
@@ -274,13 +315,16 @@ class MastermindGame:
             return
         if not self.repeats and len(set(code)) < PEGS:
             return
+        self.place(b, code, time.monotonic())
+        self.ev["guess"] += 1
+        self.poke = True
+
+    def place(self, b, code, now):
         row = {"g": code, "fb": feedback(self.secret, code)}
         if self.training:
             row["an"] = self.analyse(code, b.rows)
             row["after"] = sum(1 for c in self.all_codes if self.consistent(c, b.rows + [row]))
         b.rows.append(row)
-        self.ev["guess"] += 1
-        now = time.monotonic()
         if row["fb"][0] == PEGS:
             b.solved = b.done = True
             b.took = now - b.started
@@ -289,7 +333,6 @@ class MastermindGame:
             b.done = True
             b.took = now - b.started
             self.ev["fail"] += 1
-        self.poke = True
 
     def quit(self, pid):
         b = self.board_of(pid)
@@ -341,4 +384,9 @@ class MastermindGame:
             "ready": [i for i, b in enumerate(self.boards) if b.pid in self.ready],
             "elapsed": round(now - me.started) if me and me.started and not me.done and self.phase == "playing" else None,
             "ev": dict(self.ev),
+            # playing alone: a sealed save the browser keeps (None = nothing to keep, forget the old one)
+            **({"save": self.save_blob(me) if self.phase == "playing" and not me.done else None,
+                "save_info": {"guess": len(me.rows) + 1, "of": self.settings["rows"], "level": self.settings["level"],
+                              "mode": self.settings["mode"]}}
+               if me is not None and len(self.boards) == 1 else {}),
         }

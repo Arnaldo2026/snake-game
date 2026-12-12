@@ -13,6 +13,11 @@ Someone joining while a match is running waits in the room. Everyone gets a
 notice, and the host can restart with them, let them in now (if the game
 allows dropping in) or let them wait for the next match.
 
+A dropped connection (phone locked, network gone, page closed) does not take a
+player out: their seat is kept for AWAY_GRACE seconds, and the same device
+(recognised by a random token it keeps) goes straight back in. Games that can
+be saved (restore()) hand the browser a sealed save to resume another day.
+
 Run:   python server.py
 Open:  http://localhost:8000          (on this PC)
        http://<LAN-IP>:8000           (on a phone on the same Wi-Fi)
@@ -64,6 +69,8 @@ def _version():
 
 VERSION = _version()
 
+AWAY_GRACE = 15 * 60            # seconds a dropped player keeps their seat
+
 ROOMS = {}
 WATCHERS = set()                # sockets on the home screen (not in a room): they get the public room list
 _ids = itertools.count(1)
@@ -79,6 +86,8 @@ class Player:
         self.waiting = False       # arrived during a match, waits to be let in
         self.quit = False          # left the current match
         self.aspect = None         # shape of the space this browser has for a board (width / height)
+        self.token = None          # the device's own random token: lets it back into this seat
+        self.away_since = None     # connection lost at (monotonic); the seat is kept for AWAY_GRACE
 
 
 class Room:
@@ -105,10 +114,11 @@ class Room:
         self.dirty = True
 
     # ------------------------------------------------ membership
-    def add(self, name, ws):
+    def add(self, name, ws, token=None):
         used = {p.color for p in self.players.values()}
         color = next((c for c in COLORS if c not in used), random.choice(COLORS))
         p = Player(next(_ids), name, ws, color)
+        p.token = token
         if self.host is None:
             self.host = p.id
         if self.state == "match":
@@ -116,6 +126,46 @@ class Room:
         self.players[p.id] = p
         self.notice("join", p)
         return p
+
+    def seat_of(self, token):
+        """The player this device was (same token), if their seat is still here."""
+        if not token:
+            return None
+        return next((p for p in self.players.values() if p.token == token), None)
+
+    def reattach(self, p, ws):
+        old = p.ws
+        p.ws = ws
+        was_away = p.away_since is not None
+        p.away_since = None
+        if was_away:
+            self.notice("back", p)
+        h = self.players.get(self.host)
+        if h is None or (h is not p and h.away_since is not None):   # the host is away: the one back takes over
+            self.host = p.id
+            self.notice("host", p)
+        self.dirty = True
+        return old
+
+    def drop(self, pid, ws):
+        """The connection went: keep the seat for AWAY_GRACE (unless a newer connection already took it)."""
+        p = self.players.get(pid)
+        if not p or p.ws is not ws:
+            return
+        p.ws = None
+        p.away_since = time.monotonic()
+        self.notice("away", p)
+        if self.host == pid:
+            here = next((o for o in self.players.values() if o.away_since is None), None)
+            if here:
+                self.host = here.id
+                self.notice("host", here)
+
+    def expire(self):
+        now = time.monotonic()
+        for p in list(self.players.values()):
+            if p.away_since is not None and now - p.away_since > AWAY_GRACE:
+                self.remove(p.id)
 
     def remove(self, pid):
         p = self.players.pop(pid, None)
@@ -125,11 +175,22 @@ class Room:
         if self.state == "match":
             self.game.remove(pid)
         if self.host == pid:
-            self.host = next(iter(self.players), None)
+            here = [o for o in self.players.values() if o.away_since is None]
+            self.host = (here[0] if here else next(iter(self.players.values()), None))
+            self.host = self.host.id if self.host else None
             if self.host:
                 self.notice("host", self.players[self.host])
 
     # ------------------------------------------------ match flow
+    def resume_match(self, pid, blob):
+        """Start straight into a saved match (games with restore())."""
+        if not hasattr(self.game, "restore") or not self.game.restore(pid, blob):
+            return False
+        self.results = None
+        self.state = "match"
+        self.dirty = True
+        return True
+
     def start_match(self):
         self.results = None
         for p in self.players.values():
@@ -193,7 +254,8 @@ class Room:
             "results": self.results,
             "notices": self.notices,
             "players": [{"id": p.id, "name": p.name, "color": p.color, "wins": p.wins,
-                         "waiting": p.waiting, "quit": p.quit} for p in self.players.values()],
+                         "waiting": p.waiting, "quit": p.quit, "away": p.away_since is not None}
+                        for p in self.players.values()],
             "game": game,
         }
 
@@ -201,6 +263,8 @@ class Room:
         private = hasattr(self.game, "snapshot_for")
         msg = None if private else json.dumps(self.snapshot())
         for p in list(self.players.values()):
+            if p.ws is None:
+                continue
             try:
                 await p.ws.send_str(json.dumps(self.snapshot(p.id)) if private else msg)
             except Exception:
@@ -210,6 +274,10 @@ class Room:
     async def run(self):
         try:
             while True:
+                self.expire()
+                if not self.players:                  # everyone gone for good: close the room
+                    ROOMS.pop(self.code, None)
+                    return
                 if self.state == "match":
                     if self.game.update(time.monotonic()):
                         self.dirty = True
@@ -297,6 +365,7 @@ async def ws_handler(request):
     await ws.send_json({"type": "hello", "games": CATALOG, "version": VERSION})   # game list for the home screen
     await ws.send_json({"type": "rooms", "rooms": public_rooms()})
     WATCHERS.add(ws)
+    leaving = False
 
     async def error(text):
         await ws.send_json({"type": "error", "msg": text})
@@ -314,13 +383,27 @@ async def ws_handler(request):
             kind = data.get("type")
 
             if me is None:
+                token = str(data.get("token") or "")[:64] or None
                 if kind == "create":
                     room = new_room(data.get("game"))
                 elif kind == "join":
                     code = str(data.get("code", "")).strip().upper()
                     room = ROOMS.get(code)
                     if room is None:
-                        await error("Room not found – check the code.")
+                        await ws.send_json({"type": "error", "msg": "Room not found – check the code.",
+                                            "gone": code})
+                        continue
+                    back = room.seat_of(token)
+                    if back:                                  # same device: straight back into its seat
+                        old = room.reattach(back, ws)
+                        me = back
+                        WATCHERS.discard(ws)
+                        if old is not None and old is not ws:
+                            try:
+                                await old.close()
+                            except Exception:
+                                pass
+                        await ws.send_json({"type": "joined", "code": room.code, "you": me.id, "back": True})
                         continue
                     if len(room.players) >= room.game.max_players:
                         room = None
@@ -328,8 +411,11 @@ async def ws_handler(request):
                         continue
                 else:
                     continue
-                me = room.add(clean_name(data.get("name"), room), ws)
+                me = room.add(clean_name(data.get("name"), room), ws, token)
                 WATCHERS.discard(ws)
+                if kind == "create" and data.get("resume"):
+                    if not room.resume_match(me.id, str(data.get("resume"))):
+                        await ws.send_json({"type": "error", "msg": "That saved game can't be resumed.", "bad_save": True})
                 await ws.send_json({"type": "joined", "code": room.code, "you": me.id})
                 continue
 
@@ -346,6 +432,7 @@ async def ws_handler(request):
             elif kind == "quit":
                 room.quit_match(me)
             elif kind == "leave":
+                leaving = True
                 break
             elif kind == "visibility" and is_host:
                 room.public = bool(data.get("public"))
@@ -363,10 +450,11 @@ async def ws_handler(request):
     finally:
         WATCHERS.discard(ws)
         if room and me:
-            room.remove(me.id)
-            if not room.players:
-                room.task.cancel()
-                ROOMS.pop(room.code, None)
+            if leaving:
+                room.remove(me.id)
+            else:
+                room.drop(me.id, ws)          # seat kept for AWAY_GRACE; run() closes the room when empty
+            room.dirty = True
     return ws
 
 
