@@ -3,6 +3,17 @@
 The version is in the `VERSION` file and shows on the home screen (bottom), next to the commit it was built from.
 Bump it with every change pushed: the last number for fixes, the middle one for new features or games.
 
+## 1.5.0 – 2026-12-12
+New game: Mastermind – crack a hidden code of 4 pegs; key pegs answer each guess (black = right colour, right
+place; white = right colour, wrong place). Levels: Easy (black & white pegs only: find the positions) and
+Standard (6 colours, repeated colours allowed or not); 8, 10 or 12 guesses. Everyone in the room races on the
+same code (fewest guesses, then quickest); alone you play against the code. Training mode: "Show secret" on
+request (in a group, peeking ranks you after those who didn't) and a coach beside the board that flags guesses
+already ruled out by earlier clues – repeated code, colour proven missing, impossible position, a place that had
+to keep its colour, or the earlier guess that would have scored differently – plus how many codes still fit;
+a warning appears before you check a ruled-out row. English and Italian, manual included. Sideways phones get
+the colour tray as a column beside the rows.
+
 ## 1.4.0 – 2026-11-08
 Poker: default is now Five-card draw with the Italian short deck. Words of the game explained on demand:
 tap a move badge, the D button or the pot on the table to see what it means; "📘 Terms" opens a glossary
