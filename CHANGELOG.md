@@ -3,6 +3,10 @@
 The version is in the `VERSION` file and shows on the home screen (bottom), next to the commit it was built from.
 Bump it with every change pushed: the last number for fixes, the middle one for new features or games.
 
+## 1.5.1 – 2026-12-12
+Home Screen app: on iPhone/iPad (Safari → Share → Add to Home Screen) or Android (Chrome → Add to Home screen)
+the Game Room gets its own icon and opens full screen, without the browser's address bar and toolbar.
+
 ## 1.5.0 – 2026-12-12
 New game: Mastermind – crack a hidden code of 4 pegs; key pegs answer each guess (black = right colour, right
 place; white = right colour, wrong place). Levels: Easy (black & white pegs only: find the positions) and

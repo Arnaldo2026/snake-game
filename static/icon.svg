@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs><radialGradient id="sh" cx="35%" cy="30%" r="70%"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>
+<rect width="512" height="512" fill="#10141a"/>
+<rect x="56" y="56" width="400" height="400" rx="72" fill="#171d26" stroke="#2a3442" stroke-width="8"/>
+<circle cx="176" cy="182" r="70" fill="rgba(0,0,0,.45)"/><circle cx="176" cy="176" r="70" fill="#4ade80"/><circle cx="176" cy="176" r="70" fill="url(#sh)"/><circle cx="336" cy="182" r="70" fill="rgba(0,0,0,.45)"/><circle cx="336" cy="176" r="70" fill="#3b82f6"/><circle cx="336" cy="176" r="70" fill="url(#sh)"/><circle cx="176" cy="342" r="70" fill="rgba(0,0,0,.45)"/><circle cx="176" cy="336" r="70" fill="#facc15"/><circle cx="176" cy="336" r="70" fill="url(#sh)"/><circle cx="336" cy="342" r="70" fill="rgba(0,0,0,.45)"/><circle cx="336" cy="336" r="70" fill="#ef4444"/><circle cx="336" cy="336" r="70" fill="url(#sh)"/></svg>
